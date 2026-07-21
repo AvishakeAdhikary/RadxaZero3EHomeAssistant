@@ -408,3 +408,46 @@ expected, cleared with `ssh-keygen -R`) rather than guessed at from static analy
 All three fixes applied both live (via SSH, to unblock the already-flashed device immediately)
 and in the build scripts (`20_phase1_headless.sh`, `30_phase2_install_ha.sh`), so the next image
 build doesn't reproduce any of them.
+
+## A rare, non-deterministic build corruption — and why the build now self-verifies
+
+While rebuilding the image with the fixes above, one build (`build_image.sh --fresh`, run
+straight after fixing a `--fresh`/backup-reuse logic bug in the same script) produced a shipped
+`.gz` where `/usr/local/sbin/install-ha-supervisor.sh` decompressed to the *correct size*
+(2311 bytes) but was **entirely zero bytes** — meaning the file that actually installs Home
+Assistant on first boot would silently do nothing. `gzip -t` reported the archive as valid, and
+the build script itself exited 0 — nothing about the failure was visible without manually
+mounting and inspecting the decompressed output.
+
+Root-caused by bisecting the pipeline (phase2 write → teardown → zerofree → gzip compress →
+gzip decompress → copy across the WSL2/Windows 9p bridge), checking the file's content after
+every single step:
+- Immediately after phase2 (before teardown/zerofree ever ran): file was correct.
+- After teardown: still correct. After zerofree: still correct.
+- After a full gzip -c9 / -dc roundtrip on the native WSL2 filesystem: still correct.
+- After copying the resulting `.gz` across the 9p bridge to the Windows-side `output/`
+  directory (`sha256sum` compared before/after): still correct, byte-identical.
+- Piping phase1/phase2's chroot output through `tee` (exactly as `build_image.sh` does, which
+  differs from a bare direct invocation): still correct.
+- Running the *entire* pipeline end-to-end in one continuous manual reproduction: still correct.
+- Re-running the literal, unmodified `build_image.sh --fresh` a third time: **also correct.**
+
+Three full rebuilds (one literal re-run of the actual script, two manual step-by-step
+reproductions of every stage) all came back clean; only the one build immediately after the
+`--fresh` bug fix showed the corruption. No single pipeline step could be made to reproduce it
+on demand — the evidence points to a one-off environmental fluke (WSL2 VM disk/CPU pressure,
+a transient qemu-user-static hiccup, or similar) rather than a deterministic bug in these
+scripts. The C: drive backing the WSL2 install was also observed at 97% full (7.1GB free) during
+this investigation — not enough to explain corruption of an ~850MB compressed write on its own,
+but tight enough to be worth freeing up regardless.
+
+**Because the failure mode is completely silent** (correct exit code, correct file size, only
+the content is wrong), `build_image.sh` now ends with a mandatory integrity self-check
+(step 7/7): it re-decompresses the just-produced `.gz`, mounts it, and confirms a handful of
+critical first-boot files (`install-ha-supervisor.sh`, `ha-supervisor-install.service`,
+`/etc/passwd`, `/etc/hostname`) are present and contain actual non-zero data above a sane
+minimum size. If any check fails, the build deletes the bad output and exits non-zero rather
+than leaving a corrupted image sitting in `output/` looking like a success. This costs a few
+extra minutes per build and is worth it: a human is very unlikely to remember to manually
+decompress-and-mount-check every single build, and this exact failure mode gives no other
+warning sign.

@@ -75,7 +75,13 @@ loops on bad input). For non-interactive use (CI, or scripting a repeat build), 
 `ORIGINAL_IMG`, `TARGET_USER`, `TARGET_PASS` as env vars and it skips straight past the
 prompts — this is exactly what `.github/workflows/release.yml` does.
 
-Output: `output/radxa-zero3-homeassistant.img.gz` + `.sha256`.
+Output: `output/radxa-zero3-homeassistant.img.gz` + `.sha256`. The build ends with a mandatory
+integrity self-check (re-decompresses its own output and spot-checks a few critical first-boot
+files are present and non-zero) — a corrupted build deletes its own output and exits non-zero
+instead of shipping silently. See "A rare, non-deterministic build corruption" in
+notes/INVESTIGATION.md before removing or weakening this check; it exists because that exact
+failure mode was observed once with no other symptom (correct exit code, correct file size,
+zeroed content).
 
 ## Testing changes
 
