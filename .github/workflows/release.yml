@@ -1,0 +1,85 @@
+name: Build and publish release image
+
+# Manual trigger ONLY — this never runs on push/PR. Building involves downloading a ~2.5GB
+# vendor image, loop-mounting, chrooting under qemu-aarch64 emulation, and compressing an
+# ~8GB output; there's no reason to burn runner minutes doing that on every commit.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish (e.g. v1.0.0)"
+        required: true
+      original_image_url:
+        description: "URL to the vendor Radxa Zero 3E .img/.img.xz/.img.gz to build from"
+        required: true
+        default: "https://github.com/radxa-build/radxa-zero3/releases/download/rsdk-b1/radxa-zero3_bookworm_kde_b1.output_512.img.xz"
+      target_username:
+        description: "Admin username to bake into the image"
+        required: false
+        default: "radxa"
+      target_password:
+        description: "Admin password to bake into the image (change it after first boot regardless — this ends up in a public release asset)"
+        required: false
+        default: "radxa@1234"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free up runner disk space
+        run: |
+          echo "Before cleanup:"; df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+                      /usr/local/.ghcup /usr/lib/jvm 2>/dev/null || true
+          sudo docker image prune -af 2>/dev/null || true
+          echo "After cleanup:"; df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support zerofree xz-utils
+
+      - name: Download original vendor image
+        run: |
+          mkdir -p /tmp/download
+          echo "Downloading ${{ inputs.original_image_url }}"
+          curl -fsSL "${{ inputs.original_image_url }}" -o /tmp/download/original.img.download
+          ls -la /tmp/download/
+          df -h /
+
+      - name: Build appliance image
+        env:
+          ORIGINAL_IMG: /tmp/download/original.img.download
+          TARGET_USER: ${{ inputs.target_username }}
+          TARGET_PASS: ${{ inputs.target_password }}
+        run: |
+          sudo -E bash scripts/build_image.sh --fresh
+          rm -f /tmp/download/original.img.download
+
+      - name: Disk usage after build (diagnostics)
+        if: always()
+        run: df -h /
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: ${{ inputs.release_tag }}
+          body: |
+            Built by the [release workflow](../../actions/workflows/release.yml) from
+            ${{ inputs.original_image_url }}.
+
+            Flash `radxa-zero3-homeassistant.img.gz` with Raspberry Pi Imager or balenaEtcher
+            (both accept `.img.gz` directly). Default login: `${{ inputs.target_username }}` /
+            the password set for this build — **change it after first boot**. See
+            [README.md](../../blob/main/README.md) for full details.
+          files: |
+            output/radxa-zero3-homeassistant.img.gz
+            output/radxa-zero3-homeassistant.img.gz.sha256

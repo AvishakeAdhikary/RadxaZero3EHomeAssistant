@@ -1,0 +1,21 @@
+# Original vendor base image — large binary, not meant to be versioned. Sourced from:
+# https://github.com/radxa-build/radxa-zero3/releases (bookworm KDE release)
+radxa-zero3_bookworm_kde_b1.output_512.img
+*.img
+*.img.gz
+*.img.xz
+
+# Built artifacts (regenerate with: sudo bash scripts/build_image.sh --fresh)
+output/
+
+# Claude Workspace (local-only, not meant to be versioned) 
+.claude/
+
+# Local-only secrets (WSL sudo + device admin credentials) — see .claude/secrets.local.json
+.claude/secrets.local.json
+.claude/*.local.json
+
+# Editor/OS cruft
+.DS_Store
+Thumbs.db
+*.swp
