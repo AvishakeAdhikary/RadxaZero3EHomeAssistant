@@ -8,6 +8,9 @@ radxa-zero3_bookworm_kde_b1.output_512.img
 # Built artifacts (regenerate with: sudo bash scripts/build_image.sh --fresh)
 output/
 
+# Upstream images fetched by scripts/fix_armbian_for_zero3e.sh --source <url>
+.download-cache/
+
 # Claude Workspace (local-only, not meant to be versioned) 
 .claude/
 
