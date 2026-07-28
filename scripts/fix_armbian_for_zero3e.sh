@@ -73,6 +73,15 @@
 # journald is switched to persistent storage with bounded size, so logs survive reboots and live
 # on the card's now-plentiful free space. The heavyweight boot-diag tracer used while debugging the
 # no-boot fault is removed (and actively stripped if the source image still carries it).
+#
+# The tracer's removal also fixes a real problem it caused. On the card pulled after a successful
+# run, the journal shows "systemd-journald.service: Watchdog timeout (limit 3min)!" followed by a
+# SIGABRT, plus containerd "context deadline exceeded" and vnstat taking 34s to write its DB --
+# all symptoms of the SD card being saturated. The tracer ran `sync` every 2 seconds, which forces
+# a full ext4 journal commit each time; combined with the debug journald settings it used
+# (SyncIntervalSec=5s, Compress=no, rate limiting off) that was enough to stall journald past its
+# watchdog. The settings below are the gentle production versions: default 5-minute sync interval,
+# compression on, rate limiting left at systemd's defaults.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -316,6 +325,19 @@ do
 done
 rm -rf "$MP/var/log/boot-diag"
 [ "$STRIPPED" = 1 ] && echo "   boot-diag tracer removed" || echo "   boot-diag tracer: not present"
+
+# --- disable units for hardware a ZERO 3E does not have --------------------------------------
+# aic-bluetooth.service drives the AIC8800 Wi-Fi/BT combo, which only exists on the ZERO 3W. On a
+# 3E it is the single unit that actually lands in `systemctl --failed` every boot: the kernel logs
+# "aicbsp: aicbsp_set_subsys, fail to set AIC_BLUETOOTH power state to 1" and the unit gives up.
+# Verified against a real boot captured off the flashed card.
+for u in aic-bluetooth.service; do
+  if [ -e "$MP/usr/lib/systemd/system/$u" ] || [ -e "$MP/lib/systemd/system/$u" ]; then
+    rm -f "$MP/etc/systemd/system/multi-user.target.wants/$u"
+    ln -sf /dev/null "$MP/etc/systemd/system/$u"      # mask
+    echo "   $u disabled+masked (no AIC8800 on a ZERO 3E)"
+  fi
+done
 
 # --- logging: /var/log really on disk, journald persistent but bounded -----------------------
 if [ -f "$MP/etc/default/armbian-ramlog" ]; then
